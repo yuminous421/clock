@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>魔法時鐘 Magic Clock</title>
+    
+    <!-- 1. 引入 Tailwind CSS (樣式庫) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 2. 引入 React 和 ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- 3. 引入 Babel (讓瀏覽器看得懂 JSX) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- 定義動畫樣式 -->
+    <style>
+        @keyframes pop-bounce {
+          0% { transform: scale(1); }
+          40% { transform: scale(1.15); }
+          60% { transform: scale(0.95); }
+          80% { transform: scale(1.05); }
+          100% { transform: scale(1); }
+        }
+        @keyframes confetti-shoot {
+          0% { transform: translate(0,0) scale(1); opacity: 1; }
+          100% { transform: translate(var(--tx), var(--ty)) scale(0); opacity: 0; }
+        }
+        @keyframes sunburst-spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+        .animate-pop {
+          animation: pop-bounce 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        .confetti {
+          transform-box: fill-box;
+          transform-origin: center;
+          animation: confetti-shoot 0.8s ease-out forwards;
+        }
+        .sunburst {
+          animation: sunburst-spin 10s linear infinite;
+        }
+        /* 避免手機上操作時畫面亂跑 */
+        body {
+            overscroll-behavior: none;
+        }
+    </style>
+</head>
+<body class="bg-sky-50">
+    <div id="root"></div>
+
+    <!-- 4. React 程式碼邏輯 -->
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- 圖示組件 (SVG) ---
+        // 為了不依賴外部套件，直接將圖示轉為 SVG 函數
+        const Mic = (props) => (
+            <svg {...props} xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+        );
+        const MicOff = (props) => (
+            <svg {...props} xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+        );
+        const Volume2 = (props) => (
+            <svg {...props} xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+        );
+        const Sparkles = (props) => (
+            <svg {...props} xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M9 5H5"/><path d="M19 19v4"/><path d="M15 21h4"/></svg>
+        );
+        const MousePointerClick = (props) => (
+            <svg {...props} xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 4.1 12 6"/><path d="m5.1 8-2.9-.8"/><path d="m6 12-1.9 2"/><path d="M7.2 2.2 8 5.1"/><path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074l-4.5-11z"/></svg>
+        );
+
+        // --- 主程式組件 ---
+        const InteractiveClock = () => {
+            const [minuteAngle, setMinuteAngle] = useState(180); // 預設長針在6點
+            const [hourAngle, setHourAngle] = useState(90);      // 預設短針在3點
+            const [isSwitchOn, setIsSwitchOn] = useState(false);
+            const [triggerAnim, setTriggerAnim] = useState(false);
+            const [isDragging, setIsDragging] = useState(null);
+            const clockRef = useRef(null);
+            
+            // 取得目前時針最接近的數字
+            const getNearestHour = () => {
+                let normalized = hourAngle % 360;
+                if (normalized < 0) normalized += 360;
+                let hour = Math.round(normalized / 30);
+                if (hour === 0) hour = 12;
+                return hour;
+            };
+
+            // 文字轉語音
+            const speakTime = (e) => {
+                e.stopPropagation();
+                const hour = getNearestHour();
+                const text = `${hour} o'clock`;
+                
+                if ('speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                    const utterance = new SpeechSynthesisUtterance(text);
+                    utterance.lang = 'en-US';
+                    utterance.rate = 0.8;
+                    utterance.pitch = 1.1;
+                    window.speechSynthesis.speak(utterance);
+                }
+            };
+
+            // 音效合成器
+            const playMagicSound = () => {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContext) return;
+                
+                const ctx = new AudioContext();
+                const now = ctx.currentTime;
+                
+                const osc = ctx.createOscillator();
+                const gainNode = ctx.createGain();
+                osc.connect(gainNode);
+                gainNode.connect(ctx.destination);
+                
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(523.25, now); 
+                osc.frequency.linearRampToValueAtTime(1046.5, now + 0.1); 
+                
+                gainNode.gain.setValueAtTime(0, now);
+                gainNode.gain.linearRampToValueAtTime(0.6, now + 0.05);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.6);
+                
+                osc.start(now);
+                osc.stop(now + 0.6);
+
+                const osc2 = ctx.createOscillator();
+                const gain2 = ctx.createGain();
+                osc2.connect(gain2);
+                gain2.connect(ctx.destination);
+                osc2.type = 'sine';
+                osc2.frequency.setValueAtTime(880, now);
+                osc2.frequency.linearRampToValueAtTime(1760, now + 0.3);
+                gain2.gain.setValueAtTime(0.3, now);
+                gain2.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+                osc2.start(now);
+                osc2.stop(now + 0.5);
+            };
+
+            useEffect(() => {
+                let normalizedAngle = minuteAngle % 360;
+                if (normalizedAngle < 0) normalizedAngle += 360;
+                
+                const isAt12 = normalizedAngle >= 355 || normalizedAngle <= 5;
+                
+                if (isAt12 && !isSwitchOn) {
+                    setIsSwitchOn(true);
+                    setTriggerAnim(true); 
+                    playMagicSound();
+                    setTimeout(() => setTriggerAnim(false), 1000);
+                } else if (!isAt12 && isSwitchOn) {
+                    setIsSwitchOn(false);
+                }
+            }, [minuteAngle, isSwitchOn]);
+
+            const calculateAngle = (e, currentAngle) => {
+                if (!clockRef.current) return currentAngle;
+                const rect = clockRef.current.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                const x = clientX - centerX;
+                const y = clientY - centerY;
+                let rad = Math.atan2(y, x);
+                let deg = rad * (180 / Math.PI);
+                deg = deg + 90; 
+                return deg;
+            };
+
+            const handleStart = (type) => (e) => {
+                // 只有滑鼠左鍵或觸控才觸發
+                if (e.type === 'mousedown' && e.button !== 0) return;
+                e.preventDefault(); 
+                setIsDragging(type);
+            };
+
+            const handleMove = (e) => {
+                if (!isDragging) return;
+                e.preventDefault();
+                const newAngle = calculateAngle(e);
+                if (isDragging === 'minute') setMinuteAngle(newAngle);
+                else if (isDragging === 'hour') setHourAngle(newAngle);
+            };
+
+            const handleEnd = () => {
+                setIsDragging(null);
+                if (isDragging === 'minute') {
+                    let normalized = minuteAngle % 360;
+                    if (normalized < 0) normalized += 360;
+                    if (normalized >= 350 || normalized <= 10) {
+                        setMinuteAngle(0);
+                    }
+                }
+            };
+
+            const renderNumbers = () => {
+                const numbers = [];
+                for (let i = 1; i <= 12; i++) {
+                    const angle = i * 30;
+                    const rad = (angle - 90) * (Math.PI / 180);
+                    const radius = 130;
+                    const x = 160 + radius * Math.cos(rad);
+                    const y = 160 + radius * Math.sin(rad);
+                    numbers.push(
+                        <text
+                            key={i}
+                            x={x} y={y}
+                            textAnchor="middle" dominantBaseline="middle"
+                            className="text-2xl font-bold fill-slate-700 select-none font-mono"
+                        >
+                            {i}
+                        </text>
+                    );
+                }
+                return numbers;
+            };
+
+            return (
+                <div 
+                    className="flex flex-col items-center justify-center min-h-screen touch-none select-none p-4 overflow-hidden"
+                    onMouseMove={handleMove}
+                    onMouseUp={handleEnd}
+                    onTouchMove={handleMove}
+                    onTouchEnd={handleEnd}
+                >
+                    <div className="mb-6 text-center z-20">
+                        <h1 className="text-3xl font-bold text-slate-800 mb-2 flex items-center gap-2 justify-center">
+                            <Sparkles className="text-yellow-500" />
+                            魔法時鐘 Magic Clock
+                            <Sparkles className="text-yellow-500" />
+                        </h1>
+                        <p className="text-slate-600">Move, and change the work of Brother Hour Hand.</p>
+                    </div>
+
+                    <div className="relative">
+                        
+                        {/* 1. 旋轉光芒背景 (Sunburst) */}
+                        <div 
+                            className={`absolute inset-[-50%] z-0 transition-opacity duration-500 pointer-events-none
+                                ${isSwitchOn ? 'opacity-100' : 'opacity-0'}`}
+                        >
+                            <svg viewBox="0 0 100 100" className="w-full h-full sunburst opacity-30">
+                                {Array.from({length: 12}).map((_, i) => (
+                                    <path 
+                                        key={i} 
+                                        d="M50 50 L100 40 L100 60 Z" 
+                                        fill={i % 2 === 0 ? "#fbbf24" : "#f59e0b"} 
+                                        transform={`rotate(${i * 30} 50 50)`} 
+                                    />
+                                ))}
+                            </svg>
+                        </div>
+
+                        {/* 2. 背景光暈 (Halo) */}
+                        <div 
+                            className={`absolute inset-0 rounded-full transition-all duration-300 blur-xl z-0
+                                ${isSwitchOn ? 'bg-yellow-400 opacity-60 scale-105' : 'bg-transparent opacity-0 scale-100'}`} 
+                        />
+
+                        {/* 3. 時鐘主體 */}
+                        <svg 
+                            ref={clockRef}
+                            width="320" 
+                            height="320" 
+                            viewBox="0 0 320 320" 
+                            className={`relative z-10 bg-white rounded-full shadow-xl border-8 border-slate-200 transition-transform
+                                ${triggerAnim ? 'animate-pop' : ''}`}
+                        >
+                            {/* 刻度線 */}
+                            {Array.from({ length: 60 }).map((_, i) => (
+                                <line
+                                    key={i}
+                                    x1="160" y1="10"
+                                    x2="160" y2={i % 5 === 0 ? "25" : "15"}
+                                    stroke={i % 5 === 0 ? "#334155" : "#cbd5e1"}
+                                    strokeWidth={i % 5 === 0 ? "4" : "2"}
+                                    transform={`rotate(${i * 6} 160 160)`}
+                                />
+                            ))}
+
+                            {/* 數字 */}
+                            {renderNumbers()}
+
+                            {/* 4. 五彩禮炮 */}
+                            {triggerAnim && Array.from({ length: 16 }).map((_, i) => {
+                                const angle = (i * (360/16)) * (Math.PI / 180);
+                                const dist = 180; 
+                                const tx = Math.cos(angle) * dist + 'px';
+                                const ty = Math.sin(angle) * dist + 'px';
+                                const colors = ['#ef4444', '#3b82f6', '#22c55e', '#eab308', '#a855f7', '#ec4899'];
+                                return (
+                                    <circle 
+                                        key={`confetti-${i}`} 
+                                        cx="160" cy="160" r={i % 2 === 0 ? 6 : 4} 
+                                        fill={colors[i % colors.length]}
+                                        style={{ '--tx': tx, '--ty': ty }}
+                                        className="confetti pointer-events-none"
+                                    />
+                                );
+                            })}
+
+                            {/* 中央麥克風按鈕 (手動點擊發音) */}
+                            {isSwitchOn && (
+                                <foreignObject x="85" y="190" width="150" height="80">
+                                    <button 
+                                        onClick={speakTime}
+                                        className="w-full h-full flex flex-col items-center justify-center group cursor-pointer focus:outline-none"
+                                        aria-label="Read time"
+                                    >
+                                        <div className="relative transition-transform duration-100 group-active:scale-95">
+                                            <Mic className="w-10 h-10 text-green-600 animate-bounce group-hover:text-green-500" />
+                                            <MousePointerClick className="w-5 h-5 text-slate-800 absolute -bottom-1 -right-4 opacity-0 group-hover:opacity-100 transition-opacity animate-pulse" />
+                                        </div>
+                                        <span className="text-sm font-black text-green-700 bg-green-100 px-3 py-1 rounded-full mt-1 border-2 border-green-200 shadow-sm group-hover:bg-green-50 transition-colors">
+                                            ON!
+                                        </span>
+                                    </button>
+                                </foreignObject>
+                            )}
+                            {!isSwitchOn && (
+                                <foreignObject x="110" y="200" width="100" height="60">
+                                    <div className="flex flex-col items-center justify-center opacity-30">
+                                        <MicOff className="w-8 h-8 text-slate-400" />
+                                        <span className="text-xs font-bold text-slate-500 mt-1">OFF</span>
+                                    </div>
+                                </foreignObject>
+                            )}
+
+                            {/* 短針 */}
+                            <g transform={`rotate(${hourAngle} 160 160)`}>
+                                <line x1="160" y1="160" x2="160" y2="80" stroke="#ef4444" strokeWidth="10" strokeLinecap="round" />
+                                <line 
+                                    x1="160" y1="160" x2="160" y2="80" 
+                                    stroke="transparent" strokeWidth="40" 
+                                    className="cursor-grab active:cursor-grabbing"
+                                    onMouseDown={handleStart('hour')}
+                                    onTouchStart={handleStart('hour')}
+                                />
+                            </g>
+
+                            {/* 長針 */}
+                            <g transform={`rotate(${minuteAngle} 160 160)`}>
+                                <line x1="160" y1="160" x2="160" y2="40" stroke="#3b82f6" strokeWidth="8" strokeLinecap="round" />
+                                <circle cx="160" cy="40" r="6" fill="#3b82f6" />
+                                <line 
+                                    x1="160" y1="160" x2="160" y2="30" 
+                                    stroke="transparent" strokeWidth="45" 
+                                    className="cursor-grab active:cursor-grabbing"
+                                    onMouseDown={handleStart('minute')}
+                                    onTouchStart={handleStart('minute')}
+                                />
+                            </g>
+
+                            <circle cx="160" cy="160" r="8" fill="#1e293b" />
+                        </svg>
+                    </div>
+
+                    <div className="mt-12 flex gap-4 w-full max-w-sm justify-center z-10">
+                        <div className={`flex-1 p-4 rounded-xl border-2 transition-all duration-300 text-center transform
+                            ${isSwitchOn 
+                                ? 'bg-green-100 border-green-400 shadow-[0_0_20px_rgba(74,222,128,0.6)] scale-110 -translate-y-2' 
+                                : 'bg-white border-slate-200 opacity-60'}`}>
+                            <div className="font-bold text-lg text-slate-800">Switch</div>
+                            <div className={`text-base ${isSwitchOn ? 'text-green-600 font-black' : 'text-slate-400'}`}>
+                                {isSwitchOn ? 'Point to 12' : 'Not at 12'}
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div className="mt-4 text-sm text-slate-400 flex items-center gap-2 z-10">
+                        <Volume2 className="w-4 h-4" />
+                        請開啟喇叭以聽見音效
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<InteractiveClock />);
+    </script>
+</body>
+</html>
